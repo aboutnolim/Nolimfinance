@@ -199,3 +199,31 @@ test('assistente: alerta quando gastos passam do limite mensal', () => {
   s.tx.push({ id: 't1', type: 'despesa', amount: 25000, date: '2026-12-10', accountId: 'a1', status: 'pago', catId: 'k1' });
   assert.match(D.assistant(s, '2026-12-21').map((t) => t.text).join('|'), /acima do limite/);
 });
+
+test('ask: responde sobre compra, dia e dívidas com base nos dados', () => {
+  const st = { categories: [{ id: 'c1', name: 'Mercado', type: 'despesa' }], tx: [{ id: 't1', type: 'despesa', amount: 40000, date: '2026-12-02', status: 'pago', catId: 'c1', desc: 'x', accId: 'a1' }],
+    cards: [], accounts: [{ id: 'a1', name: 'Conta', initial: 100000 }], debts: [{ id: 'd1', name: 'Loja', balance: 50000, rate: 5, payment: 5000, status: 'ativa' }], goals: [], investments: [], settings: { monthLimit: 100000 } };
+  const a = D.ask(st, 'posso comprar 300,00?', '2026-12-10');
+  assert.match(a.text, /Cabe/);
+  const b = D.ask(st, 'posso comprar R$ 5.000', '2026-12-10');
+  assert.match(b.text, /não cobre/);
+  assert.match(D.ask(st, 'Quanto posso gastar por dia?', '2026-12-10').text, /por dia/);
+  assert.match(D.ask(st, 'qual dívida pagar primeiro', '2026-12-10').text, /Loja/);
+  assert.match(D.ask(st, 'blablabla', '2026-12-10').text, /Ainda não entendi/);
+});
+
+test('benefícios ficam fora do saldo do mês e do saldo de pagamento', () => {
+  const st = { categories: [], tx: [
+    { id: 'r1', type: 'receita', amount: 500000, date: '2026-12-05', status: 'recebido', accountId: 'a1', catId: null, desc: 'Salário' },
+    { id: 'r2', type: 'receita', amount: 80000, date: '2026-12-05', status: 'recebido', accountId: 'b1', catId: null, desc: 'Vale' },
+    { id: 'd1', type: 'despesa', amount: 25000, date: '2026-12-06', status: 'pago', accountId: 'b1', catId: null, desc: 'Mercado' },
+    { id: 'd2', type: 'despesa', amount: 10000, date: '2026-12-07', status: 'pago', accountId: 'a1', catId: null, desc: 'Luz' }],
+    cards: [], debts: [], goals: [], investments: [], settings: {}, invoicePaid: {},
+    accounts: [{ id: 'a1', name: 'Banco', type: 'corrente', initial: 0 }, { id: 'b1', name: 'Alelo', type: 'vale alimentação', initial: 0 }] };
+  const m = D.monthStats(st, '2026-12');
+  assert.equal(m.receitas, 500000); assert.equal(m.despesas, 10000); assert.equal(m.saldo, 490000);
+  assert.equal(D.totalBalance(st), 490000); assert.equal(D.benefitBalance(st), 55000);
+  const b = D.benefitMonth(st, '2026-12', '2026-12-10')[0];
+  assert.deepEqual([b.entrou, b.gasto, b.saldo], [80000, 25000, 55000]);
+  assert.match(D.ask(st, 'quanto tenho de vale?', '2026-12-10').lines[0], /Alelo/);
+});
