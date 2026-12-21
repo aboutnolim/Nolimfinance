@@ -31,6 +31,15 @@ No terminal, dentro da pasta: `py -m http.server 8080` e abra `http://localhost:
 - **Android (Chrome):** abra o endereço → menu ⋮ → **Instalar app**.
 - **Arquivo APK (opcional, Android):** com o app já hospedado, o site gratuito pwabuilder.com gera um APK a partir do endereço. Não foi possível gerar o APK aqui, pois o ambiente de build não tem acesso à internet.
 
+## Como o saldo funciona (v1.3)
+
+- **Saldo do mês = receitas do mês − despesas do mês.** Cada mês é calculado separado e **nada acumula sozinho** no mês seguinte. Na Visão anual a coluna "Sobrou" mostra o que sobrou de cada mês.
+- **Saldo do mês anterior:** se o mês anterior fechou com sobra, aparece uma aba na tela Início. Nela você escolhe se quer **somar a sobra ao mês atual** (cria uma receita "Saldo de ..." que pode ser excluída depois).
+- **Vale alimentação/refeição:** crie uma conta do tipo "vale alimentação" ou "vale refeição" (Mais → Contas bancárias). Esses saldos ficam **separados**: não entram no saldo do mês, nas receitas/despesas do pagamento nem no total das contas. Aparecem num card próprio no Início, com saldo, quanto entrou e quanto foi gasto no mês.
+- **Gasto do dia a dia:** o botão "Gasto do dia a dia" no Início registra um gasto em 3 toques (valor, categoria, salvar). Há categorias prontas como Padaria e lanches, Café, Higiene e limpeza, Pets, Roupas, Presentes, Pedágio e estacionamento e Doações.
+- **Gráficos interativos:** toque numa barra, num ponto da linha ou numa fatia para ver os valores. Verde e vermelho em tons pastel indicam dentro e acima do limite.
+- **Assistente:** conversa com perguntas prontas ("Como estou este mês?", "Posso comprar 300?"). Funciona com regras locais sobre os seus dados, sem enviar nada para fora. Não é uma IA online e responde a temas conhecidos.
+
 ## Sincronizar entre aparelhos (opcional, grátis)
 
 Os dados ficam em um **repositório privado seu no GitHub**, em um único arquivo (`saldo-pessoal.enc.json`) **criptografado no próprio aparelho** (AES-256-GCM) com uma "senha de sincronização". O GitHub só enxerga texto ilegível.
