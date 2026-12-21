@@ -138,14 +138,30 @@
     for (const info of Object.values(state.invoicePaid || {})) if (info.accountId === accId && !(asOf && info.date > asOf)) bal -= info.amount;
     return bal;
   }
-  const totalBalance = (state, asOf) => (state.accounts || []).reduce((a, x) => a + accountBalance(state, x.id, asOf), 0);
+  // Benefícios (vale alimentação/refeição) ficam separados do saldo de pagamento.
+  const BENEFIT_TYPES = ['vale alimentação', 'vale refeição'];
+  const isBenefit = (acc) => !!acc && BENEFIT_TYPES.includes(acc.type);
+  const benefitIds = (state) => new Set((state.accounts || []).filter(isBenefit).map((a) => a.id));
+  const totalBalance = (state, asOf) => (state.accounts || []).filter((a) => !isBenefit(a)).reduce((a, x) => a + accountBalance(state, x.id, asOf), 0);
+  const benefitBalance = (state, asOf) => (state.accounts || []).filter(isBenefit).reduce((a, x) => a + accountBalance(state, x.id, asOf), 0);
+  /** Por conta de benefício: saldo atual, quanto entrou e quanto foi gasto no mês. */
+  function benefitMonth(state, key, today) {
+    return (state.accounts || []).filter(isBenefit).map((a) => {
+      let entrou = 0, gasto = 0;
+      for (const t of state.tx || []) {
+        if (t.accountId !== a.id || t.type === 'transferencia' || monthKey(t.date) !== key) continue;
+        if (t.type === 'receita') entrou += t.amount; else gasto += t.amount;
+      }
+      return { id: a.id, name: a.name, type: a.type, saldo: accountBalance(state, a.id, today), entrou, gasto };
+    });
+  }
 
   // ---------- estatísticas mensais ----------
   function monthStats(state, key, invoices) {
-    const invs = invoices || allInvoices(state);
+    const invs = invoices || allInvoices(state); const ben = benefitIds(state);
     let receitas = 0, despesas = 0, recebidas = 0, pagas = 0, faturas = 0; const byCat = {};
     for (const t of state.tx || []) {
-      if (t.type === 'transferencia' || monthKey(t.date) !== key) continue;
+      if (t.type === 'transferencia' || monthKey(t.date) !== key || ben.has(t.accountId)) continue; // benefício não entra no saldo do mês
       if (t.type === 'receita') { receitas += t.amount; if (t.status === 'recebido') recebidas += t.amount; }
       else { despesas += t.amount; byCat[t.catId] = (byCat[t.catId] || 0) + t.amount; if (t.status === 'pago') pagas += t.amount; }
     }
@@ -358,12 +374,96 @@
     return tips;
   }
 
+
+  // ---------- assistente em conversa (regras locais; nada sai do aparelho) ----------
+  const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const has = (t, ...ws) => ws.some((w) => t.includes(w));
+  function findAmount(text) {
+    const m = String(text).match(/(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+\.\d{1,2})/);
+    if (!m) return 0;
+    const raw = /^\d+\.\d{1,2}$/.test(m[1]) ? m[1].replace('.', ',') : m[1];
+    return parseMoney(raw) || 0;
+  }
+  /** Responde em linguagem simples usando só os dados do usuário. Retorna { text, lines[] }. */
+  function ask(state, question, today) {
+    today = today || todayStr(); const q = norm(question); const key = monthKey(today); const invs = allInvoices(state);
+    const cur = monthStats(state, key, invs); const lim = spendingLimit(state, key, cur.receitas);
+    const p = parse(today); const left = daysIn(p.y, p.m) - p.d + 1; const R = (text, lines) => ({ text, lines: lines || [] });
+    const catName = (id) => { const c = (state.categories || []).find((x) => x.id === id); return c ? c.name : 'Sem categoria'; };
+    const amount = findAmount(question);
+    if (has(q, 'posso comprar', 'posso gastar', 'cabe', 'consigo comprar', 'vale comprar') && amount > 0) {
+      const room = lim.value > 0 ? lim.value - cur.despesas : null; const bal = totalBalance(state, today);
+      const lines = [`Valor: ${brl(amount)}`, `Saldo nas contas: ${brl(bal)}`];
+      if (room != null) lines.push(`Espaço no limite do mês: ${brl(Math.max(0, room))}`);
+      if (amount > bal) return R(`Hoje o saldo nas contas (${brl(bal)}) não cobre ${brl(amount)}. Se for no cartão, confira o limite disponível antes.`, lines);
+      if (room != null && amount > room) return R(`Dá para pagar, mas passaria do limite de gastos do mês em ${brl(amount - room)}. Se não for essencial, considere esperar o próximo mês.`, lines);
+      return R(`Cabe: o valor fica dentro do seu saldo${room != null ? ' e do limite do mês' : ''}. Depois dessa compra ${room != null ? 'ainda sobram ' + brl(room - amount) + ' no limite' : 'seu saldo seria ' + brl(bal - amount)}.`, lines);
+    }
+    if (has(q, 'por dia', 'diario', 'diaria', 'quanto posso gastar', 'quanto sobra')) {
+      if (!(lim.value > 0)) return R('Você ainda não tem um limite definido. Informe um em Mais → Configurações → Limite de gastos do mês e eu calculo o valor por dia.');
+      const room = lim.value - cur.despesas;
+      if (room <= 0) return R(`Os gastos do mês já passaram do limite em ${brl(-room)}. O ideal agora é segurar as despesas variáveis até o fim do mês.`, [`Limite: ${brl(lim.value)}`, `Gasto: ${brl(cur.despesas)}`]);
+      return R(`Você pode gastar cerca de ${brl(Math.floor(room / left))} por dia até o fim do mês e continuar dentro do limite.`, [`Limite: ${brl(lim.value)} (${lim.source})`, `Já gasto: ${brl(cur.despesas)}`, `Sobra: ${brl(room)} em ${left} dia(s)`]);
+    }
+    if (has(q, 'vale', 'beneficio', 'refeicao', 'ticket', 'alimentacao e refeicao', 'cartao alimentacao')) {
+      const bm = benefitMonth(state, key, today);
+      if (!bm.length) return R('Você ainda não cadastrou nenhum vale. Em Mais → Contas bancárias, crie uma conta do tipo "vale alimentação" ou "vale refeição".');
+      return R(`Seus benefícios somam ${brl(bm.reduce((a, b) => a + b.saldo, 0))} e ficam separados do saldo do mês.`, bm.map((b) => `${b.name}: saldo ${brl(b.saldo)} • entrou ${brl(b.entrou)} • gasto ${brl(b.gasto)} no mês`));
+    }
+    if (has(q, 'saldo', 'quanto tenho', 'dinheiro')) {
+      const accs = (state.accounts || []).map((a) => `${a.name}: ${brl(accountBalance(state, a.id, today))}`);
+      return R(`Seu saldo total nas contas é ${brl(totalBalance(state, today))}.`, accs.length ? accs : ['Cadastre uma conta em Mais → Contas bancárias para ver o saldo.']);
+    }
+    if (has(q, 'maiores gastos', 'onde gasto', 'onde estou gastando', 'categoria', 'gastei mais', 'gasto mais')) {
+      const top = Object.entries(cur.byCat).sort((a, b) => b[1] - a[1]).slice(0, 5);
+      if (!top.length) return R('Ainda não há despesas registradas neste mês.');
+      return R(`Seu maior gasto do mês é ${catName(top[0][0])}, com ${brl(top[0][1])}.`, top.map(([id, v]) => `${catName(id)}: ${brl(v)} (${Math.round((v / (cur.despesas || 1)) * 100)}%)`));
+    }
+    if (has(q, 'vence', 'vencer', 'vencimento', 'contas a pagar', 'proximas contas', 'o que pagar', 'pendente')) {
+      const up = upcomingItems(state, today, 15).filter((i) => i.kind !== 'receber').slice(0, 6);
+      if (!up.length) return R('Nenhuma conta pendente ou a vencer nos próximos 15 dias. Tudo em dia.');
+      const total = up.reduce((a, i) => a + i.amount, 0);
+      return R(`Você tem ${up.length} conta(s) nos próximos 15 dias, somando ${brl(total)}.`, up.map((i) => `${fmtDate(i.date)}${i.date < today ? ' (atrasada)' : ''} • ${i.label}: ${brl(i.amount)}`));
+    }
+    if (has(q, 'divida', 'devo', 'quitar', 'juros')) {
+      const at = (state.debts || []).filter((d) => d.status !== 'quitada' && d.balance > 0);
+      if (!at.length) return R('Você não tem dívidas ativas cadastradas.');
+      const hi = at.slice().sort((a, b) => b.rate - a.rate)[0]; const tot = at.reduce((a, d) => a + d.balance, 0);
+      return R(`Você deve ${brl(tot)} em ${at.length} dívida(s). Pague primeiro (além do mínimo) a de maior juros: ${hi.name}, ${fmtPct(hi.rate)} ao mês.`, at.map((d) => `${d.name}: ${brl(d.balance)} • juros ${fmtPct(d.rate)} a.m.`));
+    }
+    if (has(q, 'sonho', 'meta', 'objetivo', 'conquista')) {
+      const gs = (state.goals || []).filter((g) => g.saved < g.target);
+      if (!gs.length) return R('Nenhum sonho em andamento. Cadastre um em Sonhos para eu calcular quanto guardar por mês.');
+      return R(`Você tem ${gs.length} sonho(s) em andamento.`, gs.map((g) => { const m = goalMonthly(g, today); return `${g.name}: faltam ${brl(m.remaining)}; guardando ${brl(m.monthly)} por mês chega em ${m.months} mês(es).`; }));
+    }
+    if (has(q, 'cartao', 'fatura')) {
+      const cs = state.cards || [];
+      if (!cs.length) return R('Nenhum cartão cadastrado ainda. Cadastre em Cartões.');
+      return R('Situação dos seus cartões:', cs.map((c) => { const l = cardLimits(state, c); const inv = currentInvoice(state, c); return `${c.name}: ${Math.round(l.usedPct * 100)}% do limite usado • fatura atual ${brl(inv ? inv.total : 0)}`; }));
+    }
+    if (has(q, 'economizar', 'economia', 'cortar', 'reduzir', 'dica', 'guardar')) {
+      const tips = assistant(state, today).filter((t) => t.level === 'dica' || t.level === 'alerta').slice(0, 4);
+      return R('Algumas ideias com base nos seus números:', tips.map((t) => t.text));
+    }
+    if (has(q, 'reserva', 'emergencia')) {
+      const have = (state.investments || []).filter((i) => i.kind === 'reserva').reduce((a, i) => a + investmentValueAt(i, today), 0); const tg = (state.settings || {}).emergencyTarget || 0;
+      return tg > 0 ? R(have >= tg ? 'Sua reserva de emergência já atingiu a meta.' : `Faltam ${brl(tg - have)} para completar a reserva de emergência.`, [`Guardado: ${brl(have)}`, `Meta: ${brl(tg)}`]) : R(`Você tem ${brl(have)} na reserva. Defina uma meta em Poupança e investimentos → Reserva.`);
+    }
+    if (has(q, 'mes', 'resumo', 'como estou', 'situacao', 'balanco', 'receita', 'despesa')) {
+      const st = cur.saldo >= 0 ? 'positivo' : 'negativo';
+      const lines = [`Receitas: ${brl(cur.receitas)}`, `Despesas: ${brl(cur.despesas)}`, `Saldo do mês: ${brl(cur.saldo)}`];
+      if (lim.value > 0) lines.push(`Limite de gastos: ${brl(lim.value)} (${cur.despesas > lim.value ? 'acima' : 'dentro'})`);
+      return R(`Neste mês seu resultado está ${st}.`, lines);
+    }
+    return R('Ainda não entendi essa pergunta. Posso ajudar com o saldo, o resumo do mês, quanto posso gastar por dia, maiores gastos, contas a vencer, dívidas, sonhos, cartões e dicas de economia. Também pergunto "posso comprar 300?" para ver se cabe.');
+  }
+
   return {
     pad, ymd, parse, daysIn, clampDay, keyFromIdx, keyToIdx, monthKey, addMonthsKey, addMonths, addDays, todayStr, diffDays,
     MESES, monthLabel, monthShort, fmtDate, brl, numBr, parseMoney, parsePct, fmtPct, splitInstallments,
     installmentInvoice, dateInKey, cardInvoices, allInvoices, cardLimits, currentInvoice,
-    accountBalance, totalBalance, monthStats, yearView,
+    accountBalance, totalBalance, isBenefit, benefitBalance, benefitMonth, BENEFIT_TYPES, monthStats, yearView,
     simulateDebts, compareDebtStrategies, monthlyRate, futureValue, investmentValueAt, investmentInvested,
-    goalMonthly, upcomingItems, assistant, spendingLimit, limitStatus, isOverdue,
+    goalMonthly, upcomingItems, assistant, ask, spendingLimit, limitStatus, isOverdue,
   };
 });

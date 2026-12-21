@@ -19,19 +19,19 @@
 
   function render() {
     const page = h('div', V[nav.view](), navBar());
-    if (nav.view === 'home' || nav.view === 'movs') page.appendChild(h('button.fab', { 'data-act': 'new-tx', 'aria-label': 'Novo lançamento' }, '+'));
+    if (nav.view === 'home' || nav.view === 'movs') page.appendChild(h('button.fab', { 'data-act': 'new-tx', 'aria-label': 'Novo lançamento' }, Icons.get('plus', 26)));
     mount(root(), page);
   }
   function go(view, extra) { nav.view = view; Object.assign(nav, extra || {}); render(); window.scrollTo(0, 0); }
-  const TABS = [['home', '🏠', 'Início'], ['movs', '🧾', 'Lançamentos'], ['cards', '💳', 'Cartões'], ['goals', '🎯', 'Sonhos'], ['more', '☰', 'Mais']];
+  const TABS = [['home', 'home', 'Início'], ['movs', 'receipt', 'Lançamentos'], ['cards', 'card', 'Cartões'], ['goals', 'star', 'Sonhos'], ['more', 'grid', 'Mais']];
   function navBar() {
     const main = ['home', 'movs', 'cards', 'card', 'goals'];
     const active = nav.view === 'card' ? 'cards' : main.includes(nav.view) ? nav.view : 'more';
-    return h('nav.bottom', TABS.map(([v, ic, t]) => h('button', { 'data-act': 'go', 'data-view': v, class: v === active ? 'on' : '' }, h('span.ic', ic), t)));
+    return h('nav.bottom', TABS.map(([v, ic, t]) => h('button', { 'data-act': 'go', 'data-view': v, class: v === active ? 'on' : '' }, h('span.ic', Icons.get(ic, 22)), h('span.lb', t))));
   }
-  const head = (title, back) => h('div.row', back ? h('button.icon', { 'data-act': 'go', 'data-view': back, 'aria-label': 'Voltar' }, '‹') : null, h('h1.grow', title));
+  const head = (title, back) => h('div.row', back ? h('button.icon', { 'data-act': 'go', 'data-view': back, 'aria-label': 'Voltar' }, Icons.get('back', 20)) : null, h('h1.grow', title));
   function monthNav() {
-    return h('div.mnav', h('button.icon', { 'data-act': 'month', 'data-d': '-1', 'aria-label': 'Mês anterior' }, '‹'), h('b', D.monthLabel(nav.month)), h('button.icon', { 'data-act': 'month', 'data-d': '1', 'aria-label': 'Próximo mês' }, '›'));
+    return h('div.mnav', h('button.icon', { 'data-act': 'month', 'data-d': '-1', 'aria-label': 'Mês anterior' }, Icons.get('back', 20)), h('b', D.monthLabel(nav.month)), h('button.icon', { 'data-act': 'month', 'data-d': '1', 'aria-label': 'Próximo mês' }, Icons.get('next', 20)));
   }
   const statusBadge = (st) => h('span.badge' + (st === 'pago' || st === 'recebido' ? '.ok' : st === 'atrasado' || st === 'atrasada' ? '.bad' : '.wa'), st);
   const txStatus = (t) => (t.status === 'pendente' && D.isOverdue(t.date) ? 'atrasado' : t.status);
@@ -50,29 +50,80 @@
   };
 
   // ---------- INÍCIO ----------
+  const carryDesc = (key) => 'Saldo de ' + D.monthLabel(key);
+  function prevTab(key, prev, cur) {
+    const pk = D.addMonthsKey(key, -1), done = S().tx.some((t) => D.monthKey(t.date) === key && t.desc === carryDesc(pk));
+    return [h('div.card.hero.kpi', h('div.l', 'Sobrou em ' + D.monthLabel(pk)), h('div.v', D.brl(prev.saldo)), h('div.l', `Receitas ${D.brl(prev.receitas)} • Gastos ${D.brl(prev.despesas)}`)),
+      h('div.card', h('p.mute', 'O saldo de cada mês é calculado separado: o que sobra não soma sozinho no mês seguinte. Se quiser usar essa sobra agora, some-a ao mês atual.'),
+        done ? h('span.badge.ok', 'Já somado em ' + D.monthLabel(key)) : h('button', { 'data-act': 'carry-over', 'data-pk': pk }, 'Somar ao mês atual (' + D.brl(prev.saldo) + ')'),
+        h('div.mute', 'Isso cria uma receita "' + carryDesc(pk) + '" neste mês. Você pode excluí-la depois em Lançamentos.'))];
+  }
+  A['home-tab'] = (ds) => { nav.homeTab = ds.t; render(); };
+  A['carry-over'] = (ds) => {
+    const st = S(), pk = ds.pk, prev = D.monthStats(st, pk, D.allInvoices(st)); if (prev.saldo <= 0) return;
+    const rc = st.categories.find((c) => c.type === 'receita' && c.name === 'Outras receitas') || st.categories.find((c) => c.type === 'receita');
+    if (!st.accounts.length) { toast('Cadastre uma conta primeiro.'); return go('accounts'); }
+    const key = nav.month; if (key !== D.addMonthsKey(pk, 1)) return;
+    if (st.tx.some((t) => D.monthKey(t.date) === key && t.desc === carryDesc(pk))) return toast('Já somado.');
+    st.tx.push({ id: Store.uid(), groupId: null, type: 'receita', desc: carryDesc(pk), amount: prev.saldo, date: D.dateInKey(key, 1), accountId: st.accounts[0].id, notes: 'Sobra do mês anterior', toAccountId: null, catId: rc ? rc.id : null, sub: '', method: 'Pix', fixed: false, status: 'recebido' });
+    save(); nav.homeTab = 'mes'; toast('Sobra somada ao mês.'); render();
+  };
+  // gasto rápido (dia a dia)
+  const DAILY_IDS = ['Mercado', 'Alimentação', 'Padaria e lanches', 'Café', 'Transporte', 'Higiene e limpeza', 'Saúde', 'Lazer', 'Compras', 'Pets'];
+  A['quick-exp'] = () => {
+    const st = S(); if (!st.accounts.length) { toast('Cadastre uma conta primeiro.'); return go('accounts'); }
+    const cats = DAILY_IDS.map((n) => st.categories.find((c) => c.type === 'despesa' && c.name === n)).filter(Boolean);
+    const first = cats[0] || st.categories.find((c) => c.type === 'despesa');
+    const form = h('form', { 'data-form': 'quick-exp' },
+      field('Valor (R$)', money('amount', 0)),
+      h('label', 'Categoria'), h('input', { type: 'hidden', name: 'catId', value: first ? first.id : '' }),
+      h('div.chips.wrapchips', cats.map((c, i) => h('button.chip' + (i === 0 ? '.on' : ''), { type: 'button', 'data-act': 'qe-cat', 'data-id': c.id }, c.name))),
+      field('Descrição (opcional)', input('desc', '', { maxlength: 80, placeholder: 'Ex.: pão, uber, farmácia' })),
+      field('Data', date('date', D.todayStr())),
+      field('Conta', select('accountId', st.accounts.map((a) => ({ v: a.id, t: a.name })), st.accounts[0].id)),
+      h('button', { type: 'submit' }, 'Salvar gasto'));
+    openModal('Gasto do dia a dia', form);
+    const a = form.querySelector('input[name=amount]'); if (a) a.focus();
+  };
+  A['qe-cat'] = (ds, el) => { const f = el.closest('form'); f.elements.catId.value = ds.id; f.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === el)); };
+  F['quick-exp'] = (form) => {
+    const st = S(), v = window.UI.fd(form), amount = D.parseMoney(v.amount);
+    if (!(amount > 0)) return toast('Informe um valor maior que zero.');
+    const c = st.categories.find((x) => x.id === v.catId); if (!c || !v.date) return toast('Escolha a categoria e a data.');
+    st.tx.push({ id: Store.uid(), groupId: null, type: 'despesa', desc: (v.desc || '').trim().slice(0, 80) || c.name, amount, date: v.date, accountId: v.accountId, notes: '', toAccountId: null, catId: c.id, sub: '', method: 'Pix', fixed: false, status: 'pago' });
+    save(); closeModal(); toast('Gasto registrado.'); render();
+  };
+
   V.home = () => {
     const st = S(), key = nav.month, invs = D.allInvoices(st);
     const cur = D.monthStats(st, key, invs), prev = D.monthStats(st, D.addMonthsKey(key, -1), invs), T = totals();
     const lim = D.spendingLimit(st, key, cur.receitas), over = lim.value > 0 && cur.despesas > lim.value;
-    const six = []; for (let i = 5; i >= 0; i--) { const k = D.addMonthsKey(key, -i), m = D.monthStats(st, k, invs); six.push({ label: D.monthShort(k), a: m.receitas, b: m.despesas, status: D.limitStatus(m.despesas, D.spendingLimit(st, k, m.receitas).value) }); }
+    const six = []; for (let i = 5; i >= 0; i--) { const k = D.addMonthsKey(key, -i), m = D.monthStats(st, k, invs); six.push({ label: D.monthShort(k), title: D.monthLabel(k), a: m.receitas, b: m.despesas, status: D.limitStatus(m.despesas, D.spendingLimit(st, k, m.receitas).value) }); }
     const cats = Object.entries(cur.byCat).sort((a, b) => b[1] - a[1]), maxCat = cats.length ? cats[0][1] : 1;
     const today = D.todayStr();
     const tips = D.assistant(st).filter((t) => t.level !== 'ok').slice(0, 3);
     const up = D.upcomingItems(st, D.todayStr(), 15).filter((i) => i.kind !== 'receber').slice(0, 6);
     const goals = st.goals.filter((g) => g.saved < g.target).slice(0, 3);
     return h('div', h('div.row.between', h('h1', 'Saldo Pessoal'), window.Sync ? window.Sync.chip() : null), monthNav(),
-      h('div.card.hero.kpi', h('div.l', 'Saldo total disponível'), h('div.v', D.brl(D.totalBalance(st))), h('div.l', `${st.accounts.length} conta(s)`)),
+      prev.saldo > 0 ? h('div.seg', h('button', { 'data-act': 'home-tab', 'data-t': 'mes', class: nav.homeTab !== 'anterior' ? 'on' : '' }, 'Este mês'), h('button', { 'data-act': 'home-tab', 'data-t': 'anterior', class: nav.homeTab === 'anterior' ? 'on' : '' }, 'Saldo do mês anterior')) : null,
+      nav.homeTab === 'anterior' && prev.saldo > 0 ? prevTab(key, prev, cur) : [
+      h('div.card.hero.kpi', h('div.l', 'Saldo do mês (receitas − despesas)'), h('div.v', D.brl(cur.saldo)), h('div.l', `Recebido ${D.brl(cur.recebidas)} • Pago ${D.brl(cur.pagas)} • Disponível agora ${D.brl(cur.recebidas - cur.pagas)}`), h('div.l', `Nas contas: ${D.brl(D.totalBalance(st))}`)),
+      h('button.quick', { 'data-act': 'quick-exp' }, Icons.get('plus', 18), ' Gasto do dia a dia')],
       h('div.grid2',
         kpi('Receitas do mês', D.brl(cur.receitas), 'pos', delta(cur.receitas, prev.receitas, true)),
         kpi('Despesas do mês', D.brl(cur.despesas), lim.value > 0 ? (over ? 'neg' : 'pos') : '', delta(cur.despesas, prev.despesas, false)),
-        kpi('Saldo mensal', D.brl(cur.saldo), cur.saldo >= 0 ? 'pos' : 'neg'),
+        kpi('Sobrou no mês', D.brl(Math.max(0, cur.saldo)), cur.saldo >= 0 ? 'pos' : 'neg', cur.saldo < 0 ? h('div.mute.neg', 'Faltou ' + D.brl(-cur.saldo)) : null),
         kpi('Total de dívidas', D.brl(T.debt), T.debt ? 'neg' : ''),
         kpi('Total investido', D.brl(T.inv)), kpi('Total guardado', D.brl(T.sav))),
+      (() => { const bm = D.benefitMonth(st, key, today); return bm.length ? [h('h2', 'Vale alimentação e refeição'),
+        h('div.card', bm.map((b) => h('div.crow', h('div.row.between', h('b', b.name), h('b', D.brl(b.saldo))), h('div.mute', `${b.type} • entrou ${D.brl(b.entrou)} • gasto ${D.brl(b.gasto)} no mês`), bar(b.entrou > 0 ? Math.min(100, (b.gasto / b.entrou) * 100) : 0)))
+          , h('p.mute', 'Separado do saldo do mês: não entra nas receitas e despesas do pagamento.'))] : null; })(),
       h('h2', 'Gastos do mês'),
       h('div.card', h('div.row.between', h('b', D.brl(cur.despesas)), lim.value > 0 ? h('span.badge' + (over ? '.bad' : '.ok'), over ? 'acima do limite' : 'dentro do limite') : h('span.mute', 'sem limite')),
         limitBar(cur.despesas, lim.value), h('div.mute', lim.value > 0 ? `Limite ${D.brl(lim.value)} (${lim.source})` : 'Defina um limite em Mais → Configurações.')),
       h('h2', 'Receitas e despesas'), h('div.card', barsChart(six), h('div.legend', h('span', h('i.lg-n'), 'Receitas'), h('span', h('i.lg-a'), 'Despesas dentro do limite'), h('span', h('i.lg-b'), 'Despesas acima do limite'))),
       h('h2', 'Despesas por categoria'),
+      cats.length ? h('div.card', h('div.row.donutrow', donut(cats.slice(0, 9).map(([id, val]) => ({ label: catName(id), value: val }))), legend(cats.slice(0, 9).map(([id, val]) => ({ label: catName(id), value: val }))))) : null,
       h('div.card', cats.length ? cats.slice(0, 7).map(([id, v]) => { const c = cat(id), b = c && c.budget; return h('div.crow', h('div.row.between', h('span', catName(id)), h('span', { class: 'mute' + (b && v > b ? ' neg' : '') }, b ? `${D.brl(v)} de ${D.brl(b)}` : D.brl(v))), limitBar(v, b, (v / maxCat) * 100)); }) : h('div.empty', 'Sem despesas neste mês.')),
       h('h2', 'Alertas financeiros'),
       tips.length ? tips.map((t) => h('div.tip.' + t.level, t.text)) : h('div.card.empty', 'Nenhum alerta no momento.'),
@@ -102,12 +153,12 @@
       h('div.grid2', catSel, stSel), h('div', { class: 'noprint' }, qIn),
       h('div.card', h('div.row.between', h('span', 'Receitas ', h('b.pos', D.brl(m.receitas))), h('span', 'Despesas ', h('b.neg', D.brl(m.despesas)))), h('div.row.between', h('span.mute', 'Saldo do mês'), h('b', { class: m.saldo >= 0 ? 'pos' : 'neg' }, D.brl(m.saldo)))),
       h('div.card', list.length || invRows.length ? [
-        invRows.map((i) => h('div.item', { 'data-act': 'open-invoice', 'data-card': i.cardId, 'data-key': i.key, role: 'button' }, h('div.dot', '💳'), h('div.grow', h('div.t', 'Fatura ' + cardName(i.cardId)), h('div.mute', 'Vence ' + D.fmtDate(i.dueDate))), h('div.right', h('div.bold.neg', '-' + D.brl(i.total)), statusBadge(invStatus(i))))),
+        invRows.map((i) => h('div.item', { 'data-act': 'open-invoice', 'data-card': i.cardId, 'data-key': i.key, role: 'button' }, h('div.dot.neu', Icons.get('card', 20)), h('div.grow', h('div.t', 'Fatura ' + cardName(i.cardId)), h('div.mute', 'Vence ' + D.fmtDate(i.dueDate))), h('div.right', h('div.bold.neg', '-' + D.brl(i.total)), statusBadge(invStatus(i))))),
         list.map(txRow)] : h('div.empty', 'Nenhum lançamento encontrado.')));
   };
   function txRow(t) {
     const isT = t.type === 'transferencia';
-    return h('div.item', { 'data-act': 'edit-tx', 'data-id': t.id, role: 'button' }, h('div.dot', isT ? '⇄' : t.type === 'receita' ? '↑' : '↓'),
+    return h('div.item', { 'data-act': 'edit-tx', 'data-id': t.id, role: 'button' }, h('div.dot' + (isT ? '.neu' : t.type === 'receita' ? '.in' : '.out'), Icons.get(isT ? 'swap' : t.type === 'receita' ? 'up' : 'down', 20)),
       h('div.grow', h('div.t', t.desc || '(sem descrição)'), h('div.mute', isT ? `${accName(t.accountId)} → ${accName(t.toAccountId)}` : `${catName(t.catId)}${t.sub ? ' • ' + t.sub : ''} • ${accName(t.accountId)}`)),
       h('div.right', h('div', { class: 'bold ' + (t.type === 'receita' ? 'pos' : isT ? '' : 'neg') }, (t.type === 'receita' ? '+' : isT ? '' : '-') + D.brl(t.amount)), h('div.mute', D.fmtDate(t.date) + ' '), statusBadge(txStatus(t))));
   }

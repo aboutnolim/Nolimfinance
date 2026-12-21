@@ -45,6 +45,10 @@
 
   // ---------- estado padrão ----------
   const uid = () => { const a = new Uint8Array(8); crypto.getRandomValues(a); return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join(''); };
+  const DAILY = [['daily-padaria', 'Padaria e lanches', ['Padaria', 'Lanche']], ['daily-cafe', 'Café', []], ['daily-higiene', 'Higiene e limpeza', ['Higiene', 'Limpeza']],
+    ['daily-pets', 'Pets', ['Ração', 'Veterinário']], ['daily-roupas', 'Roupas e calçados', []], ['daily-presentes', 'Presentes', []],
+    ['daily-pedagio', 'Pedágio e estacionamento', []], ['daily-doacoes', 'Doações', []]];
+  const dailyCats = () => DAILY.map(([id, name, subs]) => ({ id, name, type: 'despesa', subs: subs.slice(), essential: false, budget: 0 }));
   function defaultState() {
     const cat = (name, type, subs, essential, budget) => ({ id: uid(), name, type, subs: subs || [], essential: !!essential, budget: budget || 0 });
     return {
@@ -58,6 +62,7 @@
         cat('Saúde', 'despesa', ['Plano', 'Farmácia', 'Consultas'], true), cat('Beleza', 'despesa'), cat('Lazer', 'despesa', ['Cinema', 'Viagens']),
         cat('Compras', 'despesa'), cat('Educação', 'despesa', ['Cursos', 'Material'], true), cat('Assinaturas', 'despesa', ['Streaming', 'Apps']),
         cat('Contas fixas', 'despesa', [], true), cat('Dívidas', 'despesa', [], true), cat('Outros', 'despesa'),
+        ...dailyCats(),
       ],
       tx: [], cards: [], purchases: [], invoicePaid: {}, debts: [], debtPayments: [],
       investments: [], goals: [], serasa: [],
@@ -71,6 +76,10 @@
   function migrate(s) {
     s.debtPayments = s.debtPayments || []; s.serasa = s.serasa || []; s.invoicePaid = s.invoicePaid || {};
     s.settings = Object.assign({ theme: 'auto', emergencyTarget: 0, emergencyMonths: 6, monthLimit: 0, lock: null }, s.settings);
+    if (!s.settings.dailyCats) { // categorias de gastos do dia a dia (uma vez; ids fixos para não duplicar entre aparelhos)
+      for (const c of dailyCats()) if (!s.categories.some((x) => x.id === c.id || (x.type === 'despesa' && x.name.toLowerCase() === c.name.toLowerCase()))) s.categories.push(c);
+      s.settings.dailyCats = true;
+    }
     s.sync = s.sync && typeof s.sync === 'object' ? s.sync : {}; // metadados da sincronização (carimbos e exclusões)
     return s;
   }

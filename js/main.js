@@ -22,7 +22,7 @@
     ok.addEventListener('click', tryPin); pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryPin(); });
     const bio = Lock.hasBio() ? h('button.ghost', { type: 'button' }, 'Usar biometria') : null;
     if (bio) bio.addEventListener('click', async () => { if (await Lock.unlockBio()) done(); else msg.textContent = 'Biometria não reconhecida.'; });
-    const el = h('div.lock', { id: 'lock' }, h('div', { class: 'dot' }, '🔒'), h('h1', 'Saldo Pessoal'), h('div.mute', 'Digite seu PIN'), pin, ok, bio, msg);
+    const el = h('div.lock', { id: 'lock' }, h('div', { class: 'dot' }, Icons.get('lock', 22)), h('h1', 'Saldo Pessoal'), h('div.mute', 'Digite seu PIN'), pin, ok, bio, msg);
     document.body.appendChild(el); pin.focus();
   }
 
